@@ -1,0 +1,9 @@
+build/
+data/
+*.o
+*.a
+*.log
+.DS_Store
+.vscode/
+.idea/
+compile_commands.json
