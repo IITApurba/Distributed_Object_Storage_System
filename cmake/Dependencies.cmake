@@ -1,0 +1,30 @@
+# Prefer the CMake package configs; fall back to pkg-config for distributions
+# (such as Debian) that ship only .pc files for these libraries.
+find_package(PkgConfig)
+
+find_package(Protobuf CONFIG QUIET)
+if(NOT Protobuf_FOUND)
+  find_package(Protobuf REQUIRED)
+endif()
+
+find_package(gRPC CONFIG QUIET)
+if(gRPC_FOUND)
+  set(DOS_GRPC_LIB gRPC::grpc++)
+  set(DOS_GRPC_PLUGIN $<TARGET_FILE:gRPC::grpc_cpp_plugin>)
+else()
+  pkg_check_modules(GRPCPP REQUIRED IMPORTED_TARGET grpc++)
+  set(DOS_GRPC_LIB PkgConfig::GRPCPP)
+  find_program(DOS_GRPC_PLUGIN grpc_cpp_plugin REQUIRED)
+endif()
+
+find_package(RocksDB CONFIG QUIET)
+if(RocksDB_FOUND)
+  if(TARGET RocksDB::rocksdb-shared)
+    set(DOS_ROCKSDB_LIB RocksDB::rocksdb-shared)
+  else()
+    set(DOS_ROCKSDB_LIB RocksDB::rocksdb)
+  endif()
+else()
+  pkg_check_modules(ROCKSDB REQUIRED IMPORTED_TARGET rocksdb)
+  set(DOS_ROCKSDB_LIB PkgConfig::ROCKSDB)
+endif()
