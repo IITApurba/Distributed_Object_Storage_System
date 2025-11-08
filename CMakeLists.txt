@@ -14,3 +14,5 @@ option(DOS_BUILD_TESTS "Build the test suite" ON)
 list(APPEND CMAKE_MODULE_PATH ${CMAKE_CURRENT_SOURCE_DIR}/cmake)
 find_package(Threads REQUIRED)
 include(Dependencies)
+
+add_subdirectory(src)
