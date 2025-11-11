@@ -16,3 +16,8 @@ find_package(Threads REQUIRED)
 include(Dependencies)
 
 add_subdirectory(src)
+
+if(DOS_BUILD_TESTS)
+  enable_testing()
+  add_subdirectory(tests)
+endif()
