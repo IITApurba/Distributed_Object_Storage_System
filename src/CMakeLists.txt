@@ -8,3 +8,4 @@ function(dos_add_library name directory)
 endfunction()
 
 dos_add_library(dos_common common Threads::Threads)
+dos_add_library(dos_ring ring dos_common)
