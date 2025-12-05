@@ -9,3 +9,4 @@ endfunction()
 
 dos_add_test(crc32c_test dos_common)
 dos_add_test(config_test dos_common)
+dos_add_test(hash_ring_test dos_ring)
