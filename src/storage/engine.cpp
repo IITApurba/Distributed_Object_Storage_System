@@ -235,6 +235,30 @@ std::vector<ObjectMeta> StorageEngine::Scan(std::string_view after, size_t limit
     return result;
 }
 
+size_t StorageEngine::PurgeTombstones(uint64_t older_than_millis) {
+    auto expired = [&](const ObjectMeta& meta) {
+        return meta.tombstone && HybridClock::PhysicalMillis(meta.version) < older_than_millis;
+    };
+    size_t purged = 0;
+    std::string cursor;
+    for (;;) {
+        const auto page = Scan(cursor, 512);
+        if (page.empty()) break;
+        cursor = page.back().key;
+        for (const auto& candidate : page) {
+            if (!expired(candidate)) continue;
+            std::shared_lock checkpoint(checkpoint_mutex_);
+            auto key_lock = locks_.Lock(candidate.key);
+            auto current = Head(candidate.key);
+            if (!current.ok() || !expired(current.value())) continue;
+            ObjectRecord record;
+            record.meta = current.value();
+            if (Commit(EncodePut(Op::kPurge, "", record)).ok()) ++purged;
+        }
+    }
+    return purged;
+}
+
 void StorageEngine::MaybeCheckpoint() {
     if (wal_->SizeBytes() < options_.checkpoint_bytes) return;
     if (Status status = Checkpoint(); !status.ok()) {

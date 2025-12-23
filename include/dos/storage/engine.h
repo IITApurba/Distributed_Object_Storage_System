@@ -49,6 +49,9 @@ public:
     // Metadata in key order, starting after `after`.
     std::vector<ObjectMeta> Scan(std::string_view after, size_t limit) const;
 
+    // Physically removes tombstones older than the given wall clock time.
+    size_t PurgeTombstones(uint64_t older_than_millis);
+
     // Flushes RocksDB and empties the log.
     Status Checkpoint();
 

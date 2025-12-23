@@ -64,5 +64,15 @@ TEST(Engine, ConcurrentWritersConvergeOnTheHighestVersion) {
     EXPECT_EQ(engine->Get("k").value().bytes(), "160");
 }
 
+TEST(Engine, PurgesOnlyOldTombstones) {
+    testing::TempDir dir;
+    auto engine = Open(dir.path());
+    ASSERT_TRUE(engine->Put(MakeTombstone("old", 1ULL << 16)).ok());
+    ASSERT_TRUE(engine->Put(MakeTombstone("recent", 1000ULL << 16)).ok());
+    ASSERT_TRUE(engine->Put(MakeRecord("live", "x", 1ULL << 16)).ok());
+    EXPECT_EQ(engine->PurgeTombstones(500), 1u);
+    EXPECT_EQ(engine->Scan("", 10).size(), 2u);
+}
+
 }  // namespace
 }  // namespace dos
