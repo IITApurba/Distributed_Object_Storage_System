@@ -74,5 +74,20 @@ TEST(Engine, PurgesOnlyOldTombstones) {
     EXPECT_EQ(engine->Scan("", 10).size(), 2u);
 }
 
+TEST(Engine, KeepsTheNewestHintPerTargetAndKey) {
+    testing::TempDir dir;
+    auto engine = Open(dir.path());
+    ASSERT_TRUE(engine->PutHint("b", MakeRecord("k", "v1", 1)).ok());
+    ASSERT_TRUE(engine->PutHint("b", MakeRecord("k", "v2", 2)).ok());
+    auto hints = engine->HintsFor("b", 10);
+    ASSERT_EQ(hints.size(), 1u);
+    EXPECT_EQ(hints[0].record.bytes(), "v2");
+
+    ASSERT_TRUE(engine->RemoveHint("b", "k", 1).ok());  // stale delivery
+    EXPECT_EQ(engine->HintCount(), 1u);
+    ASSERT_TRUE(engine->RemoveHint("b", "k", 2).ok());
+    EXPECT_EQ(engine->HintCount(), 0u);
+}
+
 }  // namespace
 }  // namespace dos

@@ -259,6 +259,76 @@ size_t StorageEngine::PurgeTombstones(uint64_t older_than_millis) {
     return purged;
 }
 
+Status StorageEngine::PutHint(const std::string& target, const ObjectRecord& record) {
+    {
+        std::shared_lock checkpoint(checkpoint_mutex_);
+        const std::string hint_key = HintKey(target, record.meta.key);
+        auto key_lock = locks_.Lock(hint_key);
+        std::string existing;
+        const auto status = db_->Get(rocksdb::ReadOptions(), hint_cf_, hint_key, &existing);
+        if (status.ok()) {
+            Decoder decoder(existing);
+            std::string_view encoded;
+            ObjectMeta meta;
+            if (decoder.GetBytes(&encoded) && DecodeMeta(encoded, &meta) &&
+                meta.version >= record.meta.version) {
+                return Status::Ok();
+            }
+        }
+        if (Status s = Commit(EncodePut(Op::kPutHint, target, record)); !s.ok()) return s;
+    }
+    MaybeCheckpoint();
+    return Status::Ok();
+}
+
+std::vector<Hint> StorageEngine::HintsFor(const std::string& target, size_t limit) const {
+    std::vector<Hint> hints;
+    const std::string prefix = HintKey(target, "");
+    std::unique_ptr<rocksdb::Iterator> it(db_->NewIterator(rocksdb::ReadOptions(), hint_cf_));
+    for (it->Seek(prefix); it->Valid() && it->key().starts_with(prefix) && hints.size() < limit;
+         it->Next()) {
+        Decoder decoder({it->value().data(), it->value().size()});
+        std::string_view encoded;
+        std::string_view data;
+        Hint hint;
+        hint.target = target;
+        if (!decoder.GetBytes(&encoded) || !decoder.GetBytes(&data) ||
+            !DecodeMeta(encoded, &hint.record.meta)) {
+            continue;
+        }
+        hint.record.data = std::make_shared<const std::string>(data);
+        hints.push_back(std::move(hint));
+    }
+    return hints;
+}
+
+Status StorageEngine::RemoveHint(const std::string& target, const std::string& key,
+                                 uint64_t version) {
+    std::shared_lock checkpoint(checkpoint_mutex_);
+    const std::string hint_key = HintKey(target, key);
+    auto key_lock = locks_.Lock(hint_key);
+    std::string existing;
+    const auto status = db_->Get(rocksdb::ReadOptions(), hint_cf_, hint_key, &existing);
+    if (status.IsNotFound()) return Status::Ok();
+    if (!status.ok()) return FromRocks(status);
+
+    Decoder decoder(existing);
+    std::string_view encoded;
+    ObjectRecord record;
+    if (!decoder.GetBytes(&encoded) || !DecodeMeta(encoded, &record.meta)) {
+        return Status::Corruption("bad hint");
+    }
+    if (record.meta.version != version) return Status::Ok();  // superseded meanwhile
+    return Commit(EncodePut(Op::kRemoveHint, target, record));
+}
+
+size_t StorageEngine::HintCount() const {
+    size_t count = 0;
+    std::unique_ptr<rocksdb::Iterator> it(db_->NewIterator(rocksdb::ReadOptions(), hint_cf_));
+    for (it->SeekToFirst(); it->Valid(); it->Next()) ++count;
+    return count;
+}
+
 void StorageEngine::MaybeCheckpoint() {
     if (wal_->SizeBytes() < options_.checkpoint_bytes) return;
     if (Status status = Checkpoint(); !status.ok()) {

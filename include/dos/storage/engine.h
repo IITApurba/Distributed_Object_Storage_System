@@ -27,6 +27,12 @@ struct EngineOptions {
     size_t checkpoint_bytes = 64 * 1024 * 1024;
 };
 
+// A write that is waiting for an unreachable replica.
+struct Hint {
+    std::string target;
+    ObjectRecord record;
+};
+
 // Local storage for one node: RocksDB holds the data and our write-ahead log
 // makes each change durable first. RocksDB's own log is disabled so bytes are
 // journaled only once.
@@ -51,6 +57,12 @@ public:
 
     // Physically removes tombstones older than the given wall clock time.
     size_t PurgeTombstones(uint64_t older_than_millis);
+
+    Status PutHint(const std::string& target, const ObjectRecord& record);
+    std::vector<Hint> HintsFor(const std::string& target, size_t limit) const;
+    // Removes the hint only if it still holds the delivered version.
+    Status RemoveHint(const std::string& target, const std::string& key, uint64_t version);
+    size_t HintCount() const;
 
     // Flushes RocksDB and empties the log.
     Status Checkpoint();
