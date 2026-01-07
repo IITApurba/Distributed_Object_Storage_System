@@ -15,6 +15,7 @@ list(APPEND CMAKE_MODULE_PATH ${CMAKE_CURRENT_SOURCE_DIR}/cmake)
 find_package(Threads REQUIRED)
 include(Dependencies)
 
+add_subdirectory(proto)
 add_subdirectory(src)
 
 if(DOS_BUILD_TESTS)
