@@ -141,12 +141,15 @@ Result<std::shared_ptr<Coordinator::ReadState>> Coordinator::QueryReplicas(const
     const size_t total = state->targets.size();
     if (total < required) return Status::Unavailable("not enough nodes in the ring");
 
+    // Count the dead replicas before contacting anyone, so that whichever reply
+    // arrives last can tell that it is the last.
+    std::vector<std::string> reachable;
     for (const auto& target : state->targets) {
-        if (!deps_.membership->IsReachable(target)) {
-            std::lock_guard<std::mutex> lock(state->mutex);
-            ++state->finished;
-            continue;
-        }
+        if (deps_.membership->IsReachable(target)) reachable.push_back(target);
+    }
+    state->finished = total - reachable.size();
+
+    for (const auto& target : reachable) {
         deps_.transport->HeadAsync(target, key, [this, state, target](Result<ObjectMeta> result) {
             bool last = false;
             {
