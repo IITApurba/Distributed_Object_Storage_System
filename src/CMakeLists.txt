@@ -14,6 +14,7 @@ dos_add_library(dos_cluster cluster dos_common)
 dos_add_library(dos_replication replication dos_ring dos_storage dos_cluster)
 dos_add_library(dos_net net dos_replication dos_proto)
 dos_add_library(dos_server server dos_net)
+dos_add_library(dos_client client dos_net)
 
 add_executable(dos-node server/main.cpp)
 target_link_libraries(dos-node PRIVATE dos_server)
