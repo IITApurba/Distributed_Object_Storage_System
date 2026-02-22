@@ -1,6 +1,5 @@
 // End-to-end tests: real nodes talking gRPC over loopback.
 #include <gtest/gtest.h>
-#include <unistd.h>
 
 #include <memory>
 #include <string>
@@ -20,11 +19,11 @@ protected:
     static constexpr int kNodes = 3;
 
     void SetUp() override {
-        const int base = 20000 + static_cast<int>(getpid() % 20000);
-        for (int i = 0; i < kNodes; ++i) {
-            const std::string address = "127.0.0.1:" + std::to_string(base + i);
+        for (const int port : testing::FreePorts(kNodes)) {
+            const std::string address = "127.0.0.1:" + std::to_string(port);
+            const std::string id = "node" + std::to_string(peers_.size());
             addresses_.push_back(address);
-            peers_.push_back({"node" + std::to_string(i), address});
+            peers_.push_back({id, address});
         }
         nodes_.resize(kNodes);
         for (int i = 0; i < kNodes; ++i) StartNode(i);
