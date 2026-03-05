@@ -43,6 +43,23 @@ std::string EncodePut(Op op, std::string_view target, const ObjectRecord& record
     return entry;
 }
 
+// RocksDB changed DB::Open's out-parameter from DB** to std::unique_ptr<DB>*.
+// This accepts either, so both distribution packages and new releases build.
+template <typename Db>
+rocksdb::Status OpenDb(const rocksdb::DBOptions& options, const std::string& path,
+                       const std::vector<rocksdb::ColumnFamilyDescriptor>& families,
+                       std::vector<rocksdb::ColumnFamilyHandle*>* handles,
+                       std::unique_ptr<Db>* db) {
+    if constexpr (requires { Db::Open(options, path, families, handles, db); }) {
+        return Db::Open(options, path, families, handles, db);
+    } else {
+        Db* raw = nullptr;
+        const auto status = Db::Open(options, path, families, handles, &raw);
+        db->reset(raw);
+        return status;
+    }
+}
+
 }  // namespace
 
 Result<std::unique_ptr<StorageEngine>> StorageEngine::Open(const EngineOptions& options) {
@@ -80,8 +97,8 @@ Result<std::unique_ptr<StorageEngine>> StorageEngine::Open(const EngineOptions& 
         {"hints", large},
     };
     std::vector<rocksdb::ColumnFamilyHandle*> handles;
-    const auto opened = rocksdb::DB::Open(db_options, options.data_dir + "/rocksdb", families,
-                                          &handles, &engine->db_);
+    const auto opened =
+        OpenDb(db_options, options.data_dir + "/rocksdb", families, &handles, &engine->db_);
     if (!opened.ok()) return FromRocks(opened);
     engine->default_cf_ = handles[0];
     engine->meta_cf_ = handles[1];
