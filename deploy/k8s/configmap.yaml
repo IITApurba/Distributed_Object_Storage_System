@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: dos-config
+  namespace: object-storage
+data:
+  # Must list one entry per StatefulSet replica.
+  DOS_PEERS: >-
+    dos-0=dos-0.dos-headless:7000,dos-1=dos-1.dos-headless:7000,dos-2=dos-2.dos-headless:7000,dos-3=dos-3.dos-headless:7000,dos-4=dos-4.dos-headless:7000
+  DOS_REPLICAS: "3"
+  DOS_WRITE_QUORUM: "2"
+  DOS_READ_QUORUM: "2"
