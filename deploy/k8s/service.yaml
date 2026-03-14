@@ -1,0 +1,27 @@
+# Stable per-pod DNS names for node-to-node traffic.
+apiVersion: v1
+kind: Service
+metadata:
+  name: dos-headless
+  namespace: object-storage
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    app: dos
+  ports:
+    - name: grpc
+      port: 7000
+---
+# Entry point for clients; any node can coordinate a request.
+apiVersion: v1
+kind: Service
+metadata:
+  name: dos
+  namespace: object-storage
+spec:
+  selector:
+    app: dos
+  ports:
+    - name: grpc
+      port: 7000
