@@ -1,0 +1,11 @@
+# Keep voluntary disruptions to one node so that quorums stay reachable.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: dos
+  namespace: object-storage
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app: dos
