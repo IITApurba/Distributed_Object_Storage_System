@@ -44,3 +44,77 @@ leader and no separate metadata service.
 | `tests/` | unit tests and multi-node integration tests |
 | `deploy/` | Dockerfile, Docker Compose cluster, Kubernetes manifests |
 
+## Implementation
+
+### Data placement
+
+`HashRing` maps each node to many virtual tokens (128 by default) on a 64-bit ring. A key is
+stored on the first `N` distinct nodes clockwise from its hash. Virtual nodes spread load evenly,
+and adding or removing a node only moves the keys next to its tokens. The hash is defined in the
+code (FNV-1a followed by a splitmix64 finalizer) so that every node computes the same placement.
+
+### Replication and consistency
+
+`N`, `W` and `R` are set per cluster, and each request may override the required acknowledgements
+with `one`, `quorum` or `all`. With the defaults (`N=3, W=2, R=2`) the read and write sets
+overlap and one replica can be down.
+
+- **Write:** the coordinator stamps the object with a version, sends it to all `N` replicas at
+  once and replies as soon as `W` of them acknowledge. The remaining writes finish in the
+  background.
+- **Read:** the coordinator asks all replicas for metadata only, waits for `R` answers, picks the
+  newest version and then downloads the payload from a single replica, preferring its own copy.
+- **Delete:** a delete is a write of a tombstone, so it replicates and repairs like any other
+  write. Tombstones are purged after a grace period of 24 hours.
+
+Versions come from a hybrid logical clock (wall-clock milliseconds plus a counter). Conflicting
+writes are resolved by last writer wins.
+
+### Storage engine and write-ahead logging
+
+Each change is appended to a write-ahead log and only then applied to RocksDB.
+
+- Every log entry is framed with its length and CRC32C. On restart the log is replayed, and a torn
+  tail left by a crash is cut off.
+- **Group commit:** concurrent writers share one `fsync`. The first becomes the leader and flushes
+  everything queued while the others wait.
+- RocksDB's own log is disabled so that data is journaled once. A checkpoint flushes all column
+  families atomically and then empties the log.
+- Metadata, object data and hints live in separate column families. Large values are kept in blob
+  files so that compaction does not rewrite them repeatedly.
+
+### Integrity validation
+
+The CRC32C of an object is computed when it is written and checked when a replica receives it,
+when it is read from disk, when it is fetched from a peer and finally by the client after
+download. A replica whose copy fails the check is skipped, the read is served from another
+replica, and the damaged copy is rewritten in the background.
+
+### Failure handling and repair
+
+Nodes ping each other. A silent peer becomes *suspect* and then *dead*; dead peers are skipped so
+requests do not wait on timeouts. Three mechanisms bring replicas back in line, all off the
+request path:
+
+| Mechanism | When it acts |
+|-----------|--------------|
+| **Hinted handoff** | A replica misses a write. The coordinator logs a hint and delivers it when the replica returns. |
+| **Read repair** | A read finds a replica that is stale, missing the object or corrupt. It is queued for repair. |
+| **Anti-entropy** | Periodically, peers compare digests of 256 hash buckets and push only the objects that differ. |
+
+Hints do not count towards `W`: an acknowledged write is on at least `W` real replicas. A write
+that fails to reach `W` returns an error but is not rolled back on the replicas that accepted it.
+
+### Concurrency and I/O
+
+- Writes to one key are serialized by a striped lock (256 stripes); different keys proceed in
+  parallel.
+- Reads take no key locks. Metadata and data are read from one RocksDB snapshot, so a concurrent
+  overwrite can never produce a mixed result.
+- Replica writes and metadata reads use gRPC's asynchronous callback API, and local disk work runs
+  on an I/O thread pool, so all replicas are contacted in parallel.
+- Objects are streamed in 256 KiB chunks. The payload is held in one shared immutable buffer
+  across the fan-out rather than copied per replica.
+- CRC32C uses the CPU's CRC instructions (ARMv8 or SSE4.2), with a table-based fallback.
+- A limit on in-flight requests rejects excess load instead of queueing it without bound.
+
