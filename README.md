@@ -118,3 +118,83 @@ that fails to reach `W` returns an error but is not rolled back on the replicas 
 - CRC32C uses the CPU's CRC instructions (ARMv8 or SSE4.2), with a table-based fallback.
 - A limit on in-flight requests rejects excess load instead of queueing it without bound.
 
+## Building
+
+Requirements: a C++20 compiler, CMake 3.20+, gRPC, Protocol Buffers, RocksDB and GoogleTest.
+
+```bash
+# macOS
+brew install cmake grpc protobuf rocksdb googletest pkgconf
+
+# Debian / Ubuntu
+sudo apt install build-essential cmake pkg-config libgrpc++-dev protobuf-compiler \
+    protobuf-compiler-grpc libprotobuf-dev librocksdb-dev libgtest-dev
+
+make build
+make test
+```
+
+## Running
+
+### Local processes
+
+```bash
+make cluster                      # five nodes on ports 7001-7005
+
+build/tools/dosctl put photos/cat.jpg ./cat.jpg
+build/tools/dosctl get photos/cat.jpg ./copy.jpg
+build/tools/dosctl head photos/cat.jpg
+build/tools/dosctl --consistency=all get photos/cat.jpg ./copy.jpg
+build/tools/dosctl delete photos/cat.jpg
+build/tools/dosctl status         # membership and pending hints
+```
+
+`dosctl --servers=host:port,host:port` fails over to the next address when a node is unreachable.
+
+### Docker Compose
+
+```bash
+make compose-up
+build/tools/dosctl --servers=localhost:7001,localhost:7002 status
+make compose-down
+```
+
+### Kubernetes
+
+The manifests deploy a five-node StatefulSet with a persistent volume per node, a headless service
+for node-to-node DNS, a client service and a disruption budget.
+
+```bash
+make docker                       # then push or load the image into your cluster
+kubectl apply -f deploy/k8s/namespace.yaml
+kubectl apply -f deploy/k8s/
+kubectl -n object-storage port-forward svc/dos 7001:7000
+```
+
+## Configuration
+
+Each flag can also be set through an environment variable, for example `--write-quorum` as
+`DOS_WRITE_QUORUM`.
+
+| Flag | Default | Meaning |
+|------|---------|---------|
+| `--node-id` | required | unique name of this node |
+| `--peers` | required | `id=host:port` for every node, including this one |
+| `--listen` | `0.0.0.0:7000` | gRPC listen address |
+| `--data-dir` | `data` | location of the log and RocksDB files |
+| `--replicas` | `3` | N, copies of each object |
+| `--write-quorum` | `2` | W |
+| `--read-quorum` | `2` | R |
+| `--virtual-nodes` | `128` | ring tokens per node |
+| `--io-threads` | `16` | local disk I/O threads |
+| `--max-inflight` | `1024` | concurrent client requests before rejecting |
+| `--rpc-timeout-ms` | `2000` | deadline for replica calls |
+| `--sync-wal` | `1` | `0` skips `fsync` on the log |
+| `--hint-interval-ms` | `2000` | how often hints are delivered |
+| `--anti-entropy-ms` | `30000` | how often replicas are compared |
+
+## Scope
+
+- Membership is static: adding or removing nodes means updating `--peers` and restarting.
+- Objects are limited to 64 MiB and buffered in memory while a request is served.
+- Traffic is unencrypted and unauthenticated, so run it on a trusted network.
