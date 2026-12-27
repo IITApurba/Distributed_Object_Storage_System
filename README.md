@@ -6,26 +6,145 @@ checksums and a write-ahead log, and repaired in the background after failures.
 
 ## Architecture
 
-Every node is identical: it stores replicas and can coordinate any client request. There is no
-leader and no separate metadata service.
+Every node runs the same binary: it stores replicas and can coordinate any client request. There
+is no leader and no separate metadata service.
 
+### Cluster view
+
+A client talks to any node, which becomes the coordinator for that request. The coordinator looks
+up the key's `N` replicas on the hash ring; it may or may not be one of them. Nodes talk to each
+other through a separate gRPC `Replica` service.
+
+```mermaid
+flowchart TB
+    client["Client<br/>dosctl / C++ library"]
+
+    subgraph cluster["Cluster of identical nodes (five shown, N = 3)"]
+        n1["Node 1<br/>coordinator"]
+        n2["Node 2<br/>replica"]
+        n3["Node 3<br/>replica"]
+        n4["Node 4<br/>replica"]
+        n5["Node 5<br/>not a replica<br/>for this key"]
+    end
+
+    client -- "ObjectStore service (gRPC)" --> n1
+    n1 --> n2
+    n1 --> n3
+    n1 --> n4
+    n1 ~~~ n5
 ```
-              client (dosctl / C++ library)
-                          |  ObjectStore service
-                          v
-  +------------------------------------------------+
-  | node (coordinator for this request)            |
-  |   ObjectService -> Coordinator -> HashRing     |
-  |                        |          Membership   |
-  |            +-----------+-----------+           |
-  |            v                       v           |
-  |     local StorageEngine      GrpcTransport     |
-  |     (WAL + RocksDB)                |           |
-  +------------------------------------|-----------+
-                                       |  Replica service
-                              +--------+--------+
-                              v                 v
-                          replica 2         replica 3
+
+### Inside a node
+
+```mermaid
+flowchart TB
+    client["Client"]
+    peers["Other nodes"]
+
+    subgraph node["dos-node"]
+        direction TB
+
+        subgraph api["gRPC server"]
+            object["ObjectService<br/>client API"]
+            replica["ReplicaService<br/>node-to-node API"]
+        end
+
+        subgraph logic["Request coordination and repair"]
+            coordinator["Coordinator<br/>quorum reads and writes"]
+            readrepair["RepairQueue<br/>read repair"]
+            handoff["HintedHandoff"]
+            antientropy["AntiEntropy"]
+        end
+
+        subgraph state["Cluster state"]
+            ring["HashRing<br/>placement"]
+            membership["Membership<br/>alive / suspect / dead"]
+        end
+
+        routed["RoutedTransport<br/>local or remote?"]
+        remote["GrpcTransport"]
+
+        subgraph storage["StorageEngine"]
+            wal["Write-ahead log"]
+            rocks[("RocksDB<br/>metadata, data, hints")]
+            wal -- "then apply" --> rocks
+        end
+    end
+
+    client --> object
+    peers -- "incoming replica calls" --> replica
+
+    object --> coordinator
+    coordinator --> readrepair
+    coordinator --> routed
+    readrepair --> routed
+    handoff --> routed
+    antientropy --> routed
+    coordinator -. "placement and liveness" .-> state
+
+    routed -- "this node" --> storage
+    routed -- "another node" --> remote
+    remote -- "outgoing replica calls" --> peers
+
+    replica --> storage
+    coordinator -- "save hint" --> storage
+```
+
+For readability the diagram leaves out some lookups: hinted handoff and anti-entropy also read the
+storage engine and membership, anti-entropy and `ReplicaService` consult the ring, and membership
+is kept current by heartbeats between nodes.
+
+### Write path
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant O as Coordinator
+    participant A as Replica A
+    participant B as Replica B
+    participant D as Replica C (down)
+
+    C->>O: Put(key, data)
+    O->>O: Stamp version and CRC32C, pick replicas on the ring
+    par to all replicas at once
+        O->>A: Store
+        O->>B: Store
+        O->>D: Store
+    end
+    A-->>O: ack (logged, then applied)
+    B-->>O: ack (logged, then applied)
+    O-->>C: success once W = 2 have acknowledged
+    D--xO: no answer
+    O->>O: Save a hint for Replica C
+    Note over O,D: Hinted handoff delivers the write when Replica C returns
+```
+
+A replica already known to be dead is not contacted: the coordinator saves the hint straight away.
+
+### Read path
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant O as Coordinator
+    participant A as Replica A
+    participant B as Replica B
+    participant D as Replica C (stale)
+
+    C->>O: Get(key)
+    par metadata only
+        O->>A: Head
+        O->>B: Head
+        O->>D: Head
+    end
+    A-->>O: version 2
+    B-->>O: version 2
+    Note over O: R = 2 answers, newest is version 2
+    O->>A: Fetch payload from one replica
+    A-->>O: object, checksum verified
+    O-->>C: object
+    D-->>O: version 1 (late reply)
+    O->>D: Read repair pushes version 2 in the background
 ```
 
 ## Repository layout
